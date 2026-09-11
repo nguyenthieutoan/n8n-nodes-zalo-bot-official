@@ -26,7 +26,7 @@ export class ZaloBotApi implements ICredentialType {
 	test: ICredentialTestRequest = {
 		request: {
 			baseURL: 'https://bot-api.zaloplatforms.com',
-			url: '/bot={{$credentials.botToken}}/getMe',
+			url: '={{"/bot" + $credentials.botToken + "/getMe"}}',
 			method: 'POST',
 		},
 	};
