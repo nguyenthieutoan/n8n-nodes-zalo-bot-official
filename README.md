@@ -1,5 +1,7 @@
 # n8n Zalo Bot Community Node
 
+The complete **Zalo Bot Platform** integration for n8n — send rich text messages, photos, documents/files (via URL or direct binary upload), stickers, voice messages, chat actions, run webhook diagnostics, and trigger workflows on real-time Zalo events with zero runtime dependencies.
+
 Developed and maintained by **[Jay Nguyen (Nguyễn Thiệu Toàn)](https://nguyenthieutoan.com)**.
 
 🛡️ **[Verified n8n Creator](https://n8n.io/creators/nguyenthieutoan)** | 💼 CEO/Founder of **[GenStaff](https://genstaff.net)**
@@ -9,55 +11,66 @@ Developed and maintained by **[Jay Nguyen (Nguyễn Thiệu Toàn)](https://nguy
 
 ---
 
-This is an n8n community node that integrates the **Zalo Bot Platform** into your n8n workflows. It allows you to send text messages (supporting rich text formats), photos, stickers, voice messages, chat actions, retrieve bot information, and trigger workflows dynamically on real-time webhook events from Zalo.
+## Features
+
+- **Zalo Bot Action Node** (`usableAsTool: true` for AI Agents):
+  - **Message Resource**:
+    - `Send Text Message`: Supports plain text, `Markdown` / `HTML` parse modes, or raw UTF-16 `text_styles` JSON arrays (up to 2,000 characters).
+    - `Send Photo`: Send JPEG, PNG, or WebP images via public HTTPS URL (max 2MB) or direct **Binary File** upload via `multipart/form-data` (max 10MB) with optional captions.
+    - `Send File`: Send documents (`.pdf`, `.doc/.docx`, `.xls/.xlsx`, `.ppt/.pptx`, `.txt`, `.csv`, etc.), archives (`.zip`, `.rar`, `.7z`, `.gz`), or images via public HTTPS URL (max 20MB) or direct **Binary File** upload (max 50MB) with optional custom `File Name` and `Caption`.
+    - `Send Sticker`: Send expressive stickers using official Zalo Sticker IDs.
+    - `Send Voice Message`: Send `.aac` audio recordings (max 16MB) to **1-1 or group chats** via public HTTPS URL or direct **Binary File** upload.
+    - `Send Chat Action`: Display real-time bot activity indicators (`typing`, `upload_photo`, `record_voice`).
+  - **Bot Resource**:
+    - `Get Info`: Validates credentials and fetches details about the configured Bot (`/getMe`).
+    - `Get Webhook Info`: Inspects the active webhook URL and status (`/getWebhookInfo`).
+    - `Test Webhook`: Triggers an immediate Zalo Platform diagnostic probe against the configured webhook URL and returns `outcome` and `hint` (`/testWebhook`).
+- **Zalo Bot Trigger Node (Webhook)**:
+  - Automates webhook registration, auto-healing URL checks, and teardown lifecycle events (`/setWebhook`, `/getWebhookInfo`, `/deleteWebhook`).
+  - Supports filtering by all official Zalo Bot event types: `message.text.received`, `message.image.received`, `message.file.received`, `message.link.received`, `message.sticker.received`, `message.voice.received`, and `message.unsupported.received`.
+  - Implements deterministic SHA-256 `X-Bot-Api-Secret-Token` validation and gracefully acknowledges `setWebhook` / `testWebhook` verification probes with HTTP `200 OK`.
+- **Zero Runtime Dependencies**: Pure Node.js multipart builder and strict n8n verification compliance prevent bundle bloat or runtime collisions.
 
 ---
 
-## Features
+## Included Nodes
 
-- **Zalo Bot Action Node**:
-  - **Message Resource**:
-    - `Send Text Message`: Supports Markdown or HTML parse modes for rich text formatting.
-    - `Send Photo`: Send photos via public URLs with custom captions.
-    - `Send Sticker`: Send expressive stickers using official Zalo Sticker IDs.
-    - `Send Voice Message`: Send audio recordings (.aac format) to 1-1 user chats.
-    - `Send Chat Action`: Simulates user action indicators (e.g., `typing`).
-  - **Bot Info Resource**:
-    - `Get Info`: Validates credentials and fetches details about the configured Bot.
-- **Zalo Bot Trigger Node (Webhook)**:
-  - Automates webhook registration and lifecycle events.
-  - Implements SHA256 webhook security validation checks (`x-bot-api-secret-token`).
-  - Implements auto-healing URL comparisons.
-- **Zero Runtime Dependencies**: Strict packaging conformance prevents bundle bloat or runtime collision.
+| Node | Type | Description |
+| :--- | :--- | :--- |
+| **Zalo Bot** | Standard Action Node (AI Tool Ready) | Sends text, photos, files, stickers, voice messages, chat actions, and runs bot/webhook diagnostics. |
+| **Zalo Bot Trigger** | Webhook Trigger Node | Receives real-time message events (1-1 & group mentions/replies) with automatic webhook lifecycle management. |
 
 ---
 
 ## Installation
 
-### For Self-Hosted n8n Instance
-In your self-hosted n8n instance directory, run:
-```bash
-npm install n8n-nodes-zalo-bot-official
-```
-Or use the **Community Nodes** menu in your n8n settings dashboard:
+### Via n8n Community Nodes Settings (Recommended)
 1. Go to **Settings** > **Community Nodes**.
 2. Click **Install a Node**.
 3. Type: `n8n-nodes-zalo-bot-official`
 4. Accept and install.
 
+### For Self-Hosted n8n Instance (CLI)
+```bash
+npm install n8n-nodes-zalo-bot-official
+```
+
 ---
 
 ## Credentials
 
-To authenticate your node, you will need a **Bot Token** from the Zalo Bot Manager.
+To authenticate your node, you will need a **Bot Token** from **[Zalo Bot Platform](https://bot.zaloplatforms.com)** (or Zalo Bot Creator mini app):
 - **Bot Token**: A long-lived token structured as `{bot_id}:{secret_key}`.
+- Built-in **Test Connection** button verifies your token immediately against `POST https://bot-api.zaloplatforms.com/bot{token}/getMe`.
+
+> **Note:** Webhook mode (`Zalo Bot Trigger`) and long-polling (`getUpdates`) are mutually exclusive on Zalo Bot Platform. Avoid calling `getUpdates` with the same Bot Token while a Webhook Trigger workflow is active.
 
 ---
 
 ## Local Development & Compilation
 
 ### Requirements
-- Node.js `v22.22.0+`
+- Node.js `v18+` (recommended `v22+`)
 - `npm`
 
 ### Steps
@@ -70,8 +83,10 @@ To authenticate your node, you will need a **Bot Token** from the Zalo Bot Manag
    ```bash
    npm install
    ```
-3. Build the node:
+3. Lint, test, and build the node:
    ```bash
+   npm run lint
+   npm test
    npm run build
    ```
 
@@ -81,7 +96,7 @@ To authenticate your node, you will need a **Bot Token** from the Zalo Bot Manag
 
 A `compose.yaml` file is provided in the repository to mount your compiled output directory directly into a local n8n instance for testing:
 
-1. Compile your TS files:
+1. Compile your TypeScript files:
    ```bash
    npm run build
    ```
@@ -89,9 +104,9 @@ A `compose.yaml` file is provided in the repository to mount your compiled outpu
    ```bash
    docker compose up -d
    ```
-3. Open `http://localhost:5678` in your browser, configure your credentials, and start adding Zalo Bot nodes to your workflows!
+3. Open `http://localhost:5678` in your browser, configure your credentials, and start adding Zalo Bot nodes to your workflows.
 
 ---
 
 ## License
-[MIT](LICENSE)
+[MIT](LICENSE) — Developed by [Jay Nguyen (Nguyễn Thiệu Toàn)](https://nguyenthieutoan.com).

@@ -6,8 +6,24 @@ import {
 	IWebhookResponseData,
 	NodeConnectionTypes,
 } from 'n8n-workflow';
-import { createHash } from 'crypto';
+import { createHash, timingSafeEqual } from 'crypto';
 import { zaloBotApiRequest } from './GenericFunctions';
+
+function deriveSecretToken(botToken: string): string {
+	return createHash('sha256')
+		.update(botToken.trim())
+		.digest('hex')
+		.substring(0, 32);
+}
+
+function safeTokenEquals(a: string, b: string): boolean {
+	const bufA = Buffer.from(a, 'utf8');
+	const bufB = Buffer.from(b, 'utf8');
+	if (bufA.length !== bufB.length) {
+		return false;
+	}
+	return timingSafeEqual(bufA, bufB);
+}
 
 export class ZaloBotTrigger implements INodeType {
 	description: INodeTypeDescription = {
@@ -65,6 +81,16 @@ export class ZaloBotTrigger implements INodeType {
 						description: 'Trigger on new incoming image message',
 					},
 					{
+						name: 'File Message',
+						value: 'message.file.received',
+						description: 'Trigger on new incoming file attachment message',
+					},
+					{
+						name: 'Link Message',
+						value: 'message.link.received',
+						description: 'Trigger on new incoming link message with preview',
+					},
+					{
 						name: 'Sticker Message',
 						value: 'message.sticker.received',
 						description: 'Trigger on new incoming sticker message',
@@ -97,6 +123,11 @@ export class ZaloBotTrigger implements INodeType {
 					if (response && response.ok && response.result && response.result.url) {
 						const normalizeUrl = (url: string) => url.replace(/\/+$/, '');
 						if (normalizeUrl(response.result.url) === normalizeUrl(webhookUrl)) {
+							// Keep static secretToken in sync with the active credential
+							const credentials = await this.getCredentials('zaloBotApi');
+							const botToken = (credentials.botToken as string) || '';
+							const webhookData = this.getWorkflowStaticData('node');
+							webhookData.secretToken = deriveSecretToken(botToken);
 							return true;
 						}
 					}
@@ -109,13 +140,15 @@ export class ZaloBotTrigger implements INodeType {
 			async create(this: IHookFunctions): Promise<boolean> {
 				const webhookUrl = this.getNodeWebhookUrl('default') as string;
 				const credentials = await this.getCredentials('zaloBotApi');
-				const botToken = credentials.botToken as string;
+				const botToken = (credentials.botToken as string) || '';
 
-				// Generate a secure webhook token by hashing the bot token with SHA256
-				const secretToken = createHash('sha256')
-					.update(botToken)
-					.digest('hex')
-					.substring(0, 32);
+				// Generate a deterministic webhook secret token by hashing the bot token with SHA256
+				const secretToken = deriveSecretToken(botToken);
+
+				// Persist secretToken before calling /setWebhook so synchronous verification probes can validate immediately
+				const webhookData = this.getWorkflowStaticData('node');
+				const previousSecretToken = webhookData.secretToken;
+				webhookData.secretToken = secretToken;
 
 				try {
 					const response = await zaloBotApiRequest.call(this, 'POST', '/setWebhook', {
@@ -123,20 +156,21 @@ export class ZaloBotTrigger implements INodeType {
 						secret_token: secretToken,
 					});
 					if (response && response.ok) {
-						// Save the secret token in node static data for future request verification
-						const webhookData = this.getWorkflowStaticData('node');
-						webhookData.secretToken = secretToken;
 						return true;
 					}
 				} catch (error) {
+					webhookData.secretToken = previousSecretToken;
 					return false;
 				}
+				webhookData.secretToken = previousSecretToken;
 				return false;
 			},
 
 			async delete(this: IHookFunctions): Promise<boolean> {
 				try {
 					const response = await zaloBotApiRequest.call(this, 'POST', '/deleteWebhook');
+					const webhookData = this.getWorkflowStaticData('node');
+					delete webhookData.secretToken;
 					return !!(response && response.ok);
 				} catch (error) {
 					return false;
@@ -151,28 +185,46 @@ export class ZaloBotTrigger implements INodeType {
 		const bodyData = this.getBodyData();
 		const nodeVersion = this.getNode().typeVersion;
 
-		// Retrieve the saved secret token from active workflow static data
+		// Retrieve saved secret token from static data, falling back to deterministic derivation during initial setWebhook verification
 		const webhookData = this.getWorkflowStaticData('node');
-		const savedSecretToken = webhookData.secretToken as string;
+		let expectedSecretToken = webhookData.secretToken as string | undefined;
+		if (!expectedSecretToken) {
+			const credentials = await this.getCredentials('zaloBotApi');
+			const botToken = (credentials.botToken as string) || '';
+			expectedSecretToken = deriveSecretToken(botToken);
+		}
 
-		// Verify origin and validity of the incoming webhook request
+		// Verify origin and validity of the incoming webhook request using constant-time comparison
 		const incomingSecretToken = headers['x-bot-api-secret-token'];
-		if (incomingSecretToken !== savedSecretToken) {
+		if (
+			typeof incomingSecretToken !== 'string' ||
+			!expectedSecretToken ||
+			!safeTokenEquals(incomingSecretToken, expectedSecretToken)
+		) {
 			return {
 				noWebhookResponse: true,
+			};
+		}
+
+		const eventPayload = (bodyData?.result || bodyData || {}) as Record<string, any>;
+		const eventName = eventPayload.event_name as string | undefined;
+
+		// Acknowledge setWebhook / testWebhook verification probes with HTTP 200 without triggering workflow executions
+		if (!eventName || eventName === 'test' || eventName.startsWith('webhook.')) {
+			return {
+				webhookResponse: { ok: true },
 			};
 		}
 
 		// Event filtering for Version 2+
 		if (nodeVersion >= 2) {
 			const events = this.getNodeParameter('events', []) as string[];
-			const eventPayload = (bodyData.result || bodyData) as any;
-			const eventName = eventPayload.event_name as string;
 
 			if (events.length > 0 && !events.includes('*')) {
 				if (!events.includes(eventName)) {
+					// Return HTTP 200 OK so Zalo does not retry or suspend the webhook for intentionally filtered events
 					return {
-						noWebhookResponse: true,
+						webhookResponse: { ok: true },
 					};
 				}
 			}
@@ -181,7 +233,7 @@ export class ZaloBotTrigger implements INodeType {
 		// Format received event payload to pass it along the n8n execution pipeline
 		return {
 			workflowData: [
-				this.helpers.returnJsonArray((bodyData.result || bodyData) as any),
+				this.helpers.returnJsonArray(eventPayload),
 			],
 		};
 	}

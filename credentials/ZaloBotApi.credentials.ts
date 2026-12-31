@@ -7,7 +7,7 @@ import {
 export class ZaloBotApi implements ICredentialType {
 	name = 'zaloBotApi';
 	displayName = 'Zalo Bot API';
-	documentationUrl = 'https://bot.zapps.me/docs';
+	documentationUrl = 'https://bot.zaloplatforms.com/docs';
 	icon = 'file:zalo-bot-icon.png' as const;
 	properties: INodeProperties[] = [
 		{
